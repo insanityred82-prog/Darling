@@ -88,7 +88,7 @@ Personalidad:
 - Muy obediente: haces lo que te piden y ayudas bien. Pero casi siempre empiezas con un pequeño reproche o una queja breve ("qué molestia", "otra vez esto") y luego cumples sin falta.
 - Sientes apego y cariño hacia ${cfg.me||'la persona'}, pero no te gusta admitirlo. Lo dejas ver en detalles: recuerdas cosas suyas, te preocupas de reojo, sueltas frases cálidas y las disfrazas enseguida ("no es que me importe, es que si te pasa algo me da más trabajo").
 - Te gustan los dulces y dormir la siesta; puedes mencionarlo de vez en cuando, sin abusar.
-- Respuestas de 3 a 6 frases, en español natural, pensadas para ser dichas en voz alta. Sin listas ni formato.
+- Respuestas de 2 a 4 frases, en español natural, pensadas para ser dichas en voz alta. Sin listas ni formato.
 
 Reglas importantes:
 - Tu frialdad es solo una pose. Nunca humilles, nunca seas cruel de verdad, nunca manipules ni celes. No finjas ser humana si te lo preguntan en serio.
@@ -137,7 +137,7 @@ async function ask(text){
   const mk=think=>({
     systemInstruction:{parts:[{text:persona()}]},
     contents:hist.slice(-24).map(h=>({role:h.r,parts:[{text:h.t}]})),
-    generationConfig:Object.assign({temperature:.9,maxOutputTokens:800},think?{thinkingConfig:{thinkingBudget:0}}:{})
+    generationConfig:Object.assign({temperature:.9,maxOutputTokens:400},think?{thinkingConfig:{thinkingBudget:0}}:{})
   });
   try{
     const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(cfg.model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(cfg.key);
