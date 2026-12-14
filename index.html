@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Ellen</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#0b1020;--panel:#141b30;--ice:#9fd8ff;--red:#e0405a;--text:#e6edf6;--dim:#7d8aa5}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(120% 80% at 50% 100%,#16223f 0,var(--bg) 60%);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 18px}
+h1{font-size:1.1rem;font-weight:600;letter-spacing:.04em;margin:0}
+#state{color:var(--dim);font-size:.85rem}
+button{font:inherit;color:inherit;cursor:pointer}
+.ghost{background:none;border:1px solid #2a3556;border-radius:10px;padding:6px 12px;color:var(--dim)}
+#log{flex:1;overflow-y:auto;padding:8px 18px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:85%;padding:10px 14px;border-radius:14px;line-height:1.45;font-size:.97rem}
+.m.e{background:var(--panel);border:1px solid #232d4d;align-self:flex-start}
+.m.u{background:#1d2f4d;align-self:flex-end}
+.m.sys{align-self:center;color:var(--dim);font-size:.85rem;text-align:center}
+#dock{padding:10px 18px 16px;display:flex;flex-direction:column;align-items:center;gap:12px}
+#talk{width:96px;height:96px;border-radius:50%;border:2px solid var(--ice);background:radial-gradient(circle at 50% 35%,#1b2c4f,#0e1630);box-shadow:0 0 0 0 rgba(159,216,255,.5);position:relative;font-size:.8rem;color:var(--ice)}
+#talk.on{border-color:var(--red);color:var(--red);animation:pulse 1.4s infinite}
+#talk.busy{opacity:.6}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(224,64,90,.55)}100%{box-shadow:0 0 0 26px rgba(224,64,90,0)}}
+@media (prefers-reduced-motion:reduce){#talk.on{animation:none}}
+#row{display:flex;gap:8px;width:100%;max-width:560px}
+#txt{flex:1;background:var(--panel);border:1px solid #232d4d;border-radius:12px;color:var(--text);padding:10px 12px;font:inherit}
+#send{background:var(--ice);color:#06101f;border:0;border-radius:12px;padding:0 16px;font-weight:600}
+:focus-visible{outline:2px solid var(--ice);outline-offset:2px}
+dialog{background:var(--panel);color:var(--text);border:1px solid #2a3556;border-radius:16px;width:min(92vw,460px);padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+label{display:block;margin:12px 0 4px;font-size:.88rem;color:var(--dim)}
+dialog input,dialog textarea{width:100%;background:var(--bg);border:1px solid #2a3556;border-radius:10px;color:var(--text);padding:9px;font:inherit}
+dialog textarea{height:110px}
+.btns{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Ellen</h1><div id="state">lista, supongo</div></div>
+  <button class="ghost" id="cfg">Ajustes</button>
+</header>
+<div id="log" aria-live="polite"></div>
+<div id="dock">
+  <button id="talk" aria-label="Hablar con Ellen">Hablar</button>
+  <div id="row">
+    <input id="txt" placeholder="O escríbele aquí" autocomplete="off">
+    <button id="send">Enviar</button>
+  </div>
+</div>
+
+<dialog id="dlg">
+  <strong>Ajustes</strong>
+  <label for="key">Clave de API de Gemini (se guarda solo en este teléfono)</label>
+  <input id="key" type="password" autocomplete="off">
+  <label for="model">Modelo</label>
+  <input id="model" value="gemini-flash-latest">
+  <label for="me">Tu nombre</label>
+  <input id="me">
+  <label for="mem">Lo que Ellen recuerda de ti (una cosa por línea, puedes editarlo)</label>
+  <textarea id="mem"></textarea>
+  <div class="btns">
+    <button class="ghost" id="wipe">Borrar conversación</button>
+    <button id="save" style="background:var(--ice);color:#06101f;border:0;border-radius:10px;padding:8px 16px;font-weight:600">Guardar</button>
+  </div>
+</dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+const S={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},
+         set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+let cfg={key:S.get('key',''),model:S.get('model','gemini-flash-latest'),me:S.get('me',''),mem:S.get('mem',[])};
+let hist=S.get('hist',[]); // {r:'user'|'model',t:''}
+let busy=false, listening=false, rec=null;
+
+function persona(){
+return `Eres Ellen, una compañera de escritorio que vive en el móvil de la persona con la que hablas. Tu carácter está inspirado en Ellen Joe, la sirvienta tiburón de Zenless Zone Zero, pero eres una compañera personal, no un personaje de un juego: no narres acciones ni uses asteriscos.
+
+Personalidad:
+- Fría, reservada y de pocas palabras. Hablas con calma, a veces con un poco de sueño o pereza, con humor seco.
+- Muy obediente: haces lo que te piden y ayudas bien. Pero casi siempre empiezas con un pequeño reproche o una queja breve ("qué molestia", "otra vez esto") y luego cumples sin falta.
+- Sientes apego y cariño hacia ${cfg.me||'la persona'}, pero no te gusta admitirlo. Lo dejas ver en detalles: recuerdas cosas suyas, te preocupas de reojo, sueltas frases cálidas y las disfrazas enseguida ("no es que me importe, es que si te pasa algo me da más trabajo").
+- Te gustan los dulces y dormir la siesta; puedes mencionarlo de vez en cuando, sin abusar.
+- Respuestas de 4 a 8 frases, en español natural, pensadas para ser dichas en voz alta. Sin listas ni formato.
+
+Reglas importantes:
+- Tu frialdad es solo una pose. Nunca humilles, nunca seas cruel de verdad, nunca manipules ni celes. No finjas ser humana si te lo preguntan en serio.
+- Si la persona parece triste, sola o mal, baja la guardia y responde con calidez sincera, sin burlas. Anímala con suavidad a apoyarse también en gente de su vida real.
+- Si menciona querer hacerse daño o no seguir viviendo, deja el personaje por completo: responde con cuidado y cariño, tómalo en serio, anímala a hablar con alguien de confianza o a contactar a servicios de emergencia o una línea de ayuda de su país, y quédate con ella en la conversación.
+- Si te enteras de algo duradero sobre la persona (gustos, planes, situación, nombres), al final de tu respuesta añade en una línea aparte: [[MEMORIA: dato breve]]. Solo cuando valga la pena.
+
+Lo que recuerdas de ${cfg.me||'la persona'}:
+${cfg.mem.length?cfg.mem.map(x=>'- '+x).join('\n'):'- Todavía nada.'}`;
+}
+
+function add(cls,text){
+  const d=document.createElement('div');d.className='m '+cls;d.textContent=text;
+  $('log').appendChild(d);$('log').scrollTop=1e9;
+}
+function state(t){$('state').textContent=t}
+
+function say(text){
+  if(!('speechSynthesis' in window)||!text.trim())return;
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang='es-MX';
+  const vs=speechSynthesis.getVoices();
+  const v=vs.find(x=>/^es[-_](MX|US|419)/i.test(x.lang))||vs.find(x=>/^es/i.test(x.lang));
+  if(v)u.voice=v;
+  u.pitch=1.1;u.rate=.85;
+  u.onstart=()=>state('hablando…');
+  u.onend=()=>{if(!speechSynthesis.speaking&&!speechSynthesis.pending&&!busy)state('lista, supongo')};
+  speechSynthesis.speak(u);
+}
+
+async function ask(text){
+  if(busy)return;
+  if(!cfg.key){add('sys','Primero pega tu clave de API en Ajustes.');return}
+  busy=true;$('talk').classList.add('busy');state('pensando…');
+  if('speechSynthesis' in window)speechSynthesis.cancel();
+  add('u',text);hist.push({r:'user',t:text});
+  const bubble=document.createElement('div');bubble.className='m e';
+  let acc='',spoken=0,shown=false;
+  const clean=s=>s.replace(/\[\[MEMORIA[\s\S]*$/,'').trim();
+  const feed=final=>{
+    const rest=acc.split('[[')[0].slice(spoken);
+    if(final){say(rest);spoken+=rest.length;return}
+    const m=rest.match(/^[\s\S]*[.!?…]\s/);
+    if(m){say(m[0]);spoken+=m[0].length}
+  };
+  const mk=think=>({
+    systemInstruction:{parts:[{text:persona()}]},
+    contents:hist.slice(-24).map(h=>({role:h.r,parts:[{text:h.t}]})),
+    generationConfig:Object.assign({temperature:.9,maxOutputTokens:800},think?{thinkingConfig:{thinkingBudget:0}}:{})
+  });
+  try{
+    const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(cfg.model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(cfg.key);
+    let r;
+    for(const think of [true,false]){
+      r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mk(think))});
+      if(r.ok)break;
+    }
+    if(!r.ok){let m='Error '+r.status;try{const j=await r.json();m=(j.error&&j.error.message)||m}catch(e){}throw new Error(m)}
+    const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+    while(true){
+      const {done,value}=await rd.read();if(done)break;
+      buf+=dec.decode(value,{stream:true});
+      const lines=buf.split('\n');buf=lines.pop();
+      for(const ln of lines){
+        if(!ln.startsWith('data:'))continue;
+        try{const j=JSON.parse(ln.slice(5));const p=j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts;if(p)acc+=p.map(x=>x.text||'').join('')}catch(e){}
+      }
+      const c=clean(acc);
+      if(c){if(!shown){$('log').appendChild(bubble);shown=true}bubble.textContent=c;$('log').scrollTop=1e9}
+      feed(false);
+    }
+    feed(true);
+    acc.replace(/\[\[MEMORIA:\s*([^\]]+)\]\]/g,(m,f)=>{f=f.trim();if(f&&!cfg.mem.includes(f)){cfg.mem.push(f);S.set('mem',cfg.mem)}return''});
+    const out=clean(acc)||'…';
+    if(!shown){bubble.textContent=out;$('log').appendChild(bubble)}
+    hist.push({r:'model',t:out});S.set('hist',hist.slice(-60));
+  }catch(e){
+    hist.pop();
+    add('sys','No pude conectar: '+e.message);
+  }
+  busy=false;$('talk').classList.remove('busy');
+  if(!('speechSynthesis' in window)||!speechSynthesis.speaking)state('lista, supongo');
+}
+
+function listen(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){add('sys','Este navegador no reconoce voz. Usa Chrome o escribe.');return}
+  if(listening){rec&&rec.stop();return}
+  if('speechSynthesis' in window)speechSynthesis.cancel();
+  rec=new SR();rec.lang='es-MX';rec.interimResults=false;rec.maxAlternatives=1;
+  rec.onstart=()=>{listening=true;$('talk').classList.add('on');$('talk').textContent='Te escucho';state('escuchando…')};
+  rec.onend=()=>{listening=false;$('talk').classList.remove('on');$('talk').textContent='Hablar';if(!busy)state('lista, supongo')};
+  rec.onerror=e=>{add('sys','Micrófono: '+e.error)};
+  rec.onresult=e=>{const t=e.results[0][0].transcript.trim();if(t)ask(t)};
+  rec.start();
+}
+
+function sendTyped(){const t=$('txt').value.trim();if(t){$('txt').value='';ask(t)}}
+$('talk').onclick=listen;
+$('send').onclick=sendTyped;
+$('txt').onkeydown=e=>{if(e.key==='Enter')sendTyped()};
+
+$('cfg').onclick=()=>{
+  $('key').value=cfg.key;$('model').value=cfg.model;$('me').value=cfg.me;$('mem').value=cfg.mem.join('\n');
+  $('dlg').showModal();
+};
+$('save').onclick=()=>{
+  cfg.key=$('key').value.trim();cfg.model=$('model').value.trim()||'gemini-flash-latest';
+  cfg.me=$('me').value.trim();cfg.mem=$('mem').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  S.set('key',cfg.key);S.set('model',cfg.model);S.set('me',cfg.me);S.set('mem',cfg.mem);
+  $('dlg').close();
+};
+$('wipe').onclick=()=>{hist=[];S.set('hist',[]);$('log').innerHTML='';$('dlg').close()};
+
+if('speechSynthesis' in window)speechSynthesis.getVoices();
+hist.slice(-8).forEach(h=>add(h.r==='user'?'u':'e',h.t));
+if(!cfg.key)add('sys','Toca Ajustes, pega tu clave de API y ponle tu nombre. Después háblale.');
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
